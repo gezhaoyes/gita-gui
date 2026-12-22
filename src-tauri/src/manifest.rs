@@ -35,6 +35,19 @@ pub fn file_path(dir: &Path, env: Env) -> PathBuf {
     dir.join(format!("manifest-{}.json", env.as_str()))
 }
 
+// 同步盘上的清单不能包含 HTTPS 地址中嵌入的凭据。
+fn manifest_url(raw: String) -> String {
+    let Ok(mut url) = reqwest::Url::parse(&raw) else { return raw };
+    if !matches!(url.scheme(), "http" | "https") {
+        return raw;
+    }
+    let _ = url.set_password(None);
+    let _ = url.set_username("");
+    url.set_query(None);
+    url.set_fragment(None);
+    url.into()
+}
+
 /// 从总表的行生成清单。读不到状态的仓库（路径不存在、读取失败）沿用旧清单里的远程和分支
 pub fn build(env: Env, rows: &[RepoRow], previous: Option<&Manifest>) -> Manifest {
     let old: HashMap<String, &Entry> = previous
@@ -60,7 +73,11 @@ pub fn build(env: Env, rows: &[RepoRow], previous: Option<&Manifest>) -> Manifes
                 _ => row.groups.clone(),
             };
             groups.sort();
-            Entry { name: row.name.clone(), path: row.path.clone(), remote, branch, groups, push_urls }
+            Entry {
+                name: row.name.clone(), path: row.path.clone(), branch, groups,
+                remote: remote.map(manifest_url),
+                push_urls: push_urls.into_iter().map(manifest_url).collect(),
+            }
         })
         .collect();
     repos.sort_by_key(|e| norm_path(env, &e.path));
@@ -304,6 +321,13 @@ mod tests {
     use super::*;
     use crate::gita::GitaRepo;
     use crate::status::{Raw, Status};
+
+    #[test]
+    fn strips_http_credentials_only() {
+        assert_eq!(manifest_url("https://user:secret@git.example.org/me/a.git?token=value".into()),
+            "https://git.example.org/me/a.git");
+        assert_eq!(manifest_url("git@gitea:me/a.git".into()), "git@gitea:me/a.git");
+    }
 
     fn row(path: &str, status: Option<Status>) -> RepoRow {
         let raw = Raw {

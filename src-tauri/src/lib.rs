@@ -1,4 +1,6 @@
 mod commands;
+mod dual;
+mod platform;
 mod config;
 mod discover;
 mod exec;
@@ -20,6 +22,7 @@ pub fn run() {
         .setup(|app| {
             let config_path = app.path().app_config_dir()?.join("config.json");
             app.manage(commands::AppState {
+                dual: Mutex::default(),
                 config: Mutex::new(config::AppConfig::load(&config_path)),
                 config_path,
                 manifest_lock: Mutex::new(()),
@@ -28,6 +31,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_config,
+            commands::test_platform,
+            commands::configure_push,
+            commands::undo_push_config,
             commands::save_config,
             commands::get_autostart,
             commands::set_autostart,

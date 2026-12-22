@@ -25,6 +25,7 @@ import { api, ENV_LABEL, errText, rowKey, type DiscoverResult, type Env, type Re
 import { allGroups, allRows, loadAll, loadConfig, loadEnv, store } from "../store";
 import AddDialog from "./AddDialog.vue";
 import PushDialog from "./PushDialog.vue";
+import DualDialog from "./DualDialog.vue";
 import ManifestDialog from "./ManifestDialog.vue";
 import SettingsDialog from "./SettingsDialog.vue";
 
@@ -61,6 +62,7 @@ const rows = computed(() => {
 });
 
 const checked = ref<string[]>([]);
+const dualShow = ref(false);
 const checkedRows = computed(() => {
   const set = new Set(checked.value);
   return allRows.value.filter((r) => set.has(rowKey(r)));
@@ -396,7 +398,7 @@ let lastAutoRefresh = Date.now();
 
 function refreshOnFocus() {
   if (Date.now() - lastAutoRefresh < FOCUS_REFRESH_GAP) return;
-  if (pushShow.value || manifestShow.value || addShow.value) return;
+  if (pushShow.value || manifestShow.value || addShow.value || dualShow.value || settingsShow.value) return;
   lastAutoRefresh = Date.now();
   loadAll();
 }
@@ -448,6 +450,7 @@ function envSummary(env: Env) {
         <NButton type="primary" secondary :disabled="!pushAllCount" @click="startPush(allRows)">
           推送全部未推送{{ pushAllCount ? ` (${pushAllCount})` : "" }}
         </NButton>
+        <NButton :disabled="!rows.length && !checkedRows.length" @click="dualShow = true">配置双推送</NButton>
         <NButton @click="openManifest('windows')">从清单恢复</NButton>
         <NButton quaternary @click="settingsShow = true">设置</NButton>
       </NSpace>
@@ -531,6 +534,7 @@ function envSummary(env: Env) {
 
     <AddDialog v-model:show="addShow" :result="addResult" @added="(env: Env) => loadEnv(env)" />
     <PushDialog v-model:show="pushShow" :rows="pushRows" @done="(envs: Env[]) => envs.forEach(loadEnv)" />
+    <DualDialog v-model:show="dualShow" :rows="checkedRows.length ? checkedRows : rows" @settings="settingsShow = true" />
     <ManifestDialog v-model:show="manifestShow" v-model:env="manifestEnv" @restored="(env: Env) => loadEnv(env)" />
     <SettingsDialog v-model:show="settingsShow" :first-run="firstRun" @saved="onSettingsSaved" />
   </div>

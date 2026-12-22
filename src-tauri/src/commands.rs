@@ -17,6 +17,7 @@ use crate::push::{self, PushResult};
 use crate::status::{self, RepoRow};
 
 pub struct AppState {
+    pub dual: Mutex<crate::dual::History>,
     pub config: Mutex<AppConfig>,
     pub config_path: PathBuf,
     /// 同一时间只让一个清单同步在跑，避免哈希记录错乱
@@ -46,6 +47,32 @@ async fn blocking<T: Send + 'static>(
 
 // ---------- 配置 ----------
 
+#[tauri::command]
+pub async fn test_platform(
+    app: AppHandle,
+    platforms: crate::platform::Platforms,
+    site: crate::platform::Site,
+    token: String,
+) -> Result<String, String> {
+    blocking(app, move |_| platforms.login(site, &token)).await
+}
+
+#[tauri::command]
+pub async fn configure_push(app: AppHandle, plan: crate::dual::Plan) -> Result<String, String> {
+    blocking(app, move |state| {
+        let mut history = state.dual.lock().map_err(|_| "请重启后重试")?;
+        plan.apply(&state.cfg(), &mut history)
+    }).await
+}
+
+#[tauri::command]
+pub async fn undo_push_config(app: AppHandle, env: Env, path: String) -> Result<(), String> {
+    blocking(app, move |state| {
+        let mut history = state.dual.lock().map_err(|_| "请重启后重试")?;
+        crate::dual::undo(&state.cfg(), env, path, &mut history)
+    }).await
+}
+
 #[derive(Serialize)]
 pub struct ConfigView {
     #[serde(flatten)]
@@ -62,7 +89,13 @@ pub fn get_config(state: tauri::State<'_, AppState>) -> ConfigView {
 }
 
 #[tauri::command]
-pub fn save_config(state: tauri::State<'_, AppState>, config: AppConfig) -> Result<(), String> {
+pub fn save_config(state: tauri::State<'_, AppState>, config: AppConfig, token: Option<String>) -> Result<(), String> {
+    if !config.platforms.server.is_empty() {
+        config.platforms.base()?;
+    }
+    if let Some(t) = token.filter(|s| !s.is_empty()) {
+        config.platforms.save_token(&t)?;
+    }
     state.update_cfg(|c| {
         // 清单目录换了，旧的哈希就不再适用
         if c.manifest_dir != config.manifest_dir {

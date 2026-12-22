@@ -137,7 +137,7 @@ const RESULT_TEXT = { cloned: "已 clone", skipped: "已存在", failed: "失败
           </div>
           <div class="line">
             <NInput v-model:value="item.target" size="tiny" :disabled="busy" style="flex: 1" />
-            <NEllipsis class="remote">{{ item.entry.remote }}</NEllipsis>
+            <NEllipsis class="remote">拉取 {{ item.entry.remote || '—' }}</NEllipsis>
             <NTag
               v-if="item.entry.push_urls?.length"
               size="small"

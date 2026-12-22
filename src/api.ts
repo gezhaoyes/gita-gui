@@ -7,6 +7,8 @@ export type Color = "green" | "yellow" | "red" | "gray";
 export interface Remote {
   name: string;
   url: string;
+  urls: string[];
+  push_urls: string[];
 }
 
 export interface Status {
@@ -47,7 +49,34 @@ export interface LoadResult {
   manifest: SyncState;
 }
 
+export type Site = "github" | "gitea";
+export interface Platforms {
+  github: string;
+  gitea: string;
+  server: string;
+  trusted_http_site: string;
+  ssh: string;
+}
+export interface PushTarget {
+  site: Site;
+  name: string;
+  existing: string | null;
+  push: boolean;
+}
+export interface PushPlan {
+  env: Env;
+  path: string;
+  before: Pick<Remote, "urls" | "push_urls">;
+  targets: PushTarget[];
+  fetch: Site;
+  create: boolean;
+  create_private: boolean;
+  allow_existing_public: boolean;
+  sync: boolean;
+}
+
 export interface AppConfig {
+  platforms: Platforms;
   wsl_distro: string;
   manifest_dir: string | null;
   manifest_hashes: Record<string, string>;
@@ -106,7 +135,11 @@ export const ENV_LABEL: Record<Env, string> = { windows: "Windows", wsl: "WSL" }
 
 export const api = {
   getConfig: () => invoke<ConfigView>("get_config"),
-  saveConfig: (config: AppConfig) => invoke<void>("save_config", { config }),
+  saveConfig: (config: AppConfig, token = "") => invoke<void>("save_config", { config, token }),
+  testPlatform: (platforms: Platforms, site: Site, token: string) =>
+    invoke<string>("test_platform", { platforms, site, token }),
+  configurePush: (plan: PushPlan) => invoke<string>("configure_push", { plan }),
+  undoPushConfig: (env: Env, path: string) => invoke<void>("undo_push_config", { env, path }),
   getAutostart: () => invoke<boolean>("get_autostart"),
   setAutostart: (enabled: boolean) => invoke<void>("set_autostart", { enabled }),
   loadRepos: (env: Env) => invoke<LoadResult>("load_repos", { env }),

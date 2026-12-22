@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
+    pub platforms: crate::platform::Platforms,
     pub wsl_distro: String,
     /// 清单目录；None 表示还没让用户确认过
     pub manifest_dir: Option<String>,
@@ -25,6 +26,7 @@ pub struct AppConfig {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
+            platforms: Default::default(),
             wsl_distro: "Ubuntu".into(),
             manifest_dir: None,
             manifest_hashes: HashMap::new(),

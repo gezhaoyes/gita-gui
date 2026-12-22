@@ -32,6 +32,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::get_config,
             commands::test_platform,
+            commands::repo_visibility,
+            commands::save_visibility,
             commands::configure_push,
             commands::undo_push_config,
             commands::save_config,

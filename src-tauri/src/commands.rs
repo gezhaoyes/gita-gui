@@ -48,6 +48,16 @@ async fn blocking<T: Send + 'static>(
 // ---------- 配置 ----------
 
 #[tauri::command]
+pub async fn repo_visibility(
+    app: AppHandle,
+    site: crate::platform::Site,
+    owner: String,
+    name: String,
+) -> Result<crate::platform::Visibility, String> {
+    blocking(app, move |state| state.cfg().platforms.visibility(site, &owner, &name)).await
+}
+
+#[tauri::command]
 pub async fn test_platform(
     app: AppHandle,
     platforms: crate::platform::Platforms,
@@ -78,12 +88,15 @@ pub struct ConfigView {
     #[serde(flatten)]
     config: AppConfig,
     default_manifest_dir: Option<String>,
+    gitea_site_hash: String,
 }
 
 #[tauri::command]
 pub fn get_config(state: tauri::State<'_, AppState>) -> ConfigView {
+    let config = state.cfg();
     ConfigView {
-        config: state.cfg(),
+        gitea_site_hash: manifest::hash(config.platforms.server.trim_end_matches('/')),
+        config,
         default_manifest_dir: config::default_manifest_dir().map(|p| p.to_string_lossy().into_owned()),
     }
 }
@@ -126,6 +139,7 @@ pub fn set_autostart(app: AppHandle, enabled: bool) -> Result<(), String> {
 pub struct LoadResult {
     rows: Vec<RepoRow>,
     manifest: SyncState,
+    visibility: manifest::VisibilityMap,
 }
 
 /// 读取一边的登记和状态；读取成功后顺带同步这一边的清单
@@ -146,20 +160,28 @@ pub async fn load_repos(app: AppHandle, env: Env) -> Result<LoadResult, String> 
                 row.mark_push_failed(msg);
             }
         }
-        let manifest = sync_manifest_rows(st, env, &rows, false);
-        Ok(LoadResult { rows, manifest })
+        let (manifest, visibility) = sync_manifest_rows(st, env, &rows, false);
+        Ok(LoadResult { rows, manifest, visibility })
     })
     .await
 }
 
-fn sync_manifest_rows(st: &AppState, env: Env, rows: &[RepoRow], force: bool) -> SyncState {
+fn sync_manifest_rows(st: &AppState, env: Env, rows: &[RepoRow], force: bool) -> (SyncState, manifest::VisibilityMap) {
     let _guard = st.manifest_lock.lock().unwrap();
     let cfg = st.cfg();
     let Some(dir) = cfg.manifest_dir.as_deref().map(Path::new) else {
-        return SyncState::NotConfigured;
+        return (SyncState::NotConfigured, Default::default());
     };
     let previous = manifest::read(dir, env).ok().flatten();
-    let content = manifest::render(&manifest::build(env, rows, previous.as_ref()));
+    let m = manifest::build(env, rows, previous.as_ref());
+    let state = write_manifest(st, &cfg, dir, &m, force);
+    (state, m.visibility)
+}
+
+// 调用方持有 manifest_lock；更新缓存与正常清单同步共用同一套防覆盖检查。
+fn write_manifest(st: &AppState, cfg: &AppConfig, dir: &Path, m: &Manifest, force: bool) -> SyncState {
+    let env = m.env;
+    let content = manifest::render(m);
     let stored = cfg.manifest_hashes.get(env.as_str()).map(String::as_str);
     let (state, new_hash) = manifest::sync(dir, env, &content, stored, force);
     if let Some(h) = new_hash.filter(|h| Some(h.as_str()) != stored) {
@@ -170,6 +192,27 @@ fn sync_manifest_rows(st: &AppState, env: Env, rows: &[RepoRow], force: bool) ->
         }
     }
     state
+}
+
+#[tauri::command]
+pub async fn save_visibility(
+    app: AppHandle,
+    env: Env,
+    updates: manifest::VisibilityMap,
+) -> Result<SyncState, String> {
+    blocking(app, move |st| {
+        let _guard = st.manifest_lock.lock().unwrap();
+        let cfg = st.cfg();
+        let Some(dir) = cfg.manifest_dir.as_deref().map(Path::new) else {
+            return Ok(SyncState::NotConfigured);
+        };
+        let mut m = manifest::read(dir, env)?.ok_or("未找到对应清单，请刷新仓库列表")?;
+        if m.env != env || m.version != 1 {
+            return Err("清单环境或版本不匹配，未更新可见性".into());
+        }
+        m.merge_visibility(updates);
+        Ok(write_manifest(st, &cfg, dir, &m, false))
+    }).await
 }
 
 /// 冲突时用户选"用本机覆盖"
@@ -185,7 +228,7 @@ pub async fn overwrite_manifest(app: AppHandle, env: Env) -> Result<SyncState, S
             .zip(raws)
             .map(|(repo, raw)| RepoRow::new(env, repo, raw))
             .collect();
-        Ok(sync_manifest_rows(st, env, &rows, true))
+        Ok(sync_manifest_rows(st, env, &rows, true).0)
     })
     .await
 }

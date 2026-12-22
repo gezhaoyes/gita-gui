@@ -1,6 +1,6 @@
 // 全局状态：两边的仓库行、加载状态、清单同步状态、配置
 import { computed, reactive } from "vue";
-import { api, errText, type ConfigView, type Env, type RepoRow, type SyncState } from "./api";
+import { api, errText, type ConfigView, type Env, type RepoRow, type SyncState, type VisibilityMap } from "./api";
 
 interface EnvState {
   rows: RepoRow[];
@@ -8,9 +8,10 @@ interface EnvState {
   loaded: boolean;
   error: string | null;
   manifest: SyncState | null;
+  visibility: VisibilityMap;
 }
 
-const blank = (): EnvState => ({ rows: [], loading: false, loaded: false, error: null, manifest: null });
+const blank = (): EnvState => ({ rows: [], loading: false, loaded: false, error: null, manifest: null, visibility: {} });
 
 export const store = reactive({
   envs: { windows: blank(), wsl: blank() } as Record<Env, EnvState>,
@@ -43,6 +44,7 @@ export function loadEnv(env: Env): Promise<void> {
         try {
           const res = await api.loadRepos(env);
           s.rows = res.rows;
+          s.visibility = res.visibility;
           s.manifest = res.manifest;
           s.error = null;
         } catch (e) {

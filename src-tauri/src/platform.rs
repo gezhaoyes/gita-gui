@@ -21,6 +21,29 @@ pub enum Site {
     Gitea,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Visibility {
+    Private,
+    Public,
+    Internal,
+}
+
+fn read_visibility(repo: &Value, full: &str) -> Result<Visibility, String> {
+    if !repo["full_name"]
+        .as_str()
+        .is_some_and(|s| s.eq_ignore_ascii_case(full))
+    {
+        return Err("平台返回了其他仓库，请核对远程地址".into());
+    }
+    match (repo["visibility"].as_str(), repo["private"].as_bool()) {
+        (Some("internal"), _) => Ok(Visibility::Internal),
+        (Some("private"), Some(true)) | (None, Some(true)) => Ok(Visibility::Private),
+        (Some("public"), Some(false)) | (None, Some(false)) => Ok(Visibility::Public),
+        _ => Err("平台没有返回明确的仓库可见性".into()),
+    }
+}
+
 pub fn valid(s: &str) -> bool {
     !s.is_empty()
         && !s.starts_with(['-', '.'])
@@ -220,6 +243,17 @@ impl Platforms {
             )),
         }
     }
+    pub fn visibility(&self, site: Site, owner: &str, name: &str) -> Result<Visibility, String> {
+        if !valid(owner) || !valid(name) {
+            return Err("无法从远程地址识别账号或仓库名".into());
+        }
+        let full = format!("{owner}/{name}");
+        let repo = self
+            .api(site, &format!("repos/{full}"), None, "")?
+            .ok_or("未找到仓库或当前账号没有访问权限")?;
+        read_visibility(&repo, &full)
+    }
+
     pub fn login(&self, site: Site, input: &str) -> Result<String, String> {
         self.api(site, "user", None, input)?
             .and_then(|v| v["login"].as_str().map(str::to_owned))
@@ -325,6 +359,31 @@ fn check_visibility(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn visibility_requires_matching_repository_and_explicit_evidence() {
+        let full = "org/demo";
+        let read = |v: Value| read_visibility(&v, full);
+        assert_eq!(
+            read(json!({"full_name":"Org/Demo","private":true})),
+            Ok(Visibility::Private)
+        );
+        assert_eq!(
+            read(json!({"full_name":full,"private":false,"visibility":"public"})),
+            Ok(Visibility::Public)
+        );
+        assert_eq!(
+            read(json!({"full_name":full,"private":false,"visibility":"internal"})),
+            Ok(Visibility::Internal)
+        );
+        assert!(read(json!({"full_name":full})).is_err());
+        assert!(read(json!({"full_name":full,"private":true,"visibility":"public"})).is_err());
+        assert!(read(json!({"full_name":"other/demo","private":true})).is_err());
+        assert!(
+            Platforms::default()
+                .visibility(Site::Github, "..", "demo")
+                .is_err()
+        );
+    }
     #[test]
     fn distinguishes_creation_from_login_and_hides_response() {
         let body = r#"{"message":"required=[write:user], token scope=private-marker"}"#;

@@ -1,7 +1,7 @@
 //! 清单：两份（windows / wsl），从 gita 登记派生，自动写到清单目录（默认 OneDrive）。
 //! 防误覆盖：记下上次写入内容的哈希，文件被别处改过就不覆盖，交给用户决定。
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -10,6 +10,7 @@ use sha2::{Digest, Sha256};
 use crate::exec::{self, sh_quote, Env};
 use crate::gita::{self, norm_path};
 use crate::status::RepoRow;
+use crate::platform::Visibility;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Entry {
@@ -29,6 +30,33 @@ pub struct Manifest {
     pub version: u32,
     pub env: Env,
     pub repos: Vec<Entry>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub visibility: VisibilityMap,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct CachedVisibility {
+    pub value: Visibility,
+    pub time: u64,
+    // SSH 别名可能指向不同站点，清单不额外记录内网服务器地址。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_hash: Option<String>,
+}
+
+pub type VisibilityMap = BTreeMap<String, CachedVisibility>;
+
+impl Manifest {
+    pub fn merge_visibility(&mut self, updates: VisibilityMap) {
+        let urls: HashSet<_> = self.repos.iter()
+            .flat_map(|entry| entry.remote.iter().chain(&entry.push_urls))
+            .collect();
+        for (raw, record) in updates {
+            let url = manifest_url(raw);
+            if urls.contains(&url) && self.visibility.get(&url).is_none_or(|old| old.time < record.time) {
+                self.visibility.insert(url, record);
+            }
+        }
+    }
 }
 
 pub fn file_path(dir: &Path, env: Env) -> PathBuf {
@@ -81,7 +109,11 @@ pub fn build(env: Env, rows: &[RepoRow], previous: Option<&Manifest>) -> Manifes
         })
         .collect();
     repos.sort_by_key(|e| norm_path(env, &e.path));
-    Manifest { version: 1, env, repos }
+    let mut m = Manifest { version: 1, env, repos, visibility: BTreeMap::new() };
+    if let Some(prev) = previous {
+        m.merge_visibility(prev.visibility.clone());
+    }
+    m
 }
 
 pub fn render(m: &Manifest) -> String {
@@ -359,6 +391,7 @@ mod tests {
     fn build_sorts_and_keeps_missing_from_previous() {
         let prev = Manifest {
             version: 1,
+            visibility: BTreeMap::new(),
             env: Env::Wsl,
             repos: vec![Entry {
                 name: "gone".into(),
@@ -376,6 +409,34 @@ mod tests {
         assert_eq!(m.repos[1].remote.as_deref(), Some("Z"));
         // 同样的输入，输出逐字节相同
         assert_eq!(render(&m), render(&build(Env::Wsl, &rows, Some(&prev))));
+    }
+
+    #[test]
+    fn visibility_roundtrip_is_optional_and_bound_to_remote() {
+        let old = r#"{"version":1,"env":"windows","repos":[]}"#;
+        let previous: Manifest = serde_json::from_str(old).unwrap();
+        assert!(!render(&previous).contains("visibility"));
+        let url = "https://github.com/org/demo.git";
+        let rows = vec![row("a", Some(status(url)))];
+        let mut m = build(Env::Windows, &rows, Some(&previous));
+        let stamp = CachedVisibility { value: Visibility::Public, time: 20, server_hash: None };
+        m.merge_visibility(BTreeMap::from([
+            ("https://user:secret@github.com/org/demo.git".into(), stamp.clone()),
+            ("unrelated".into(), stamp.clone()),
+        ]));
+        m.merge_visibility(BTreeMap::from([(url.into(), CachedVisibility {
+            value: Visibility::Private, time: 10, server_hash: None,
+        })]));
+        assert_eq!(m.visibility.len(), 1);
+        assert_eq!(m.visibility[url], stamp);
+        let saved = render(&m);
+        assert!(!saved.contains("secret"));
+        let restored: Manifest = serde_json::from_str(&saved).unwrap();
+        assert_eq!(render(&build(Env::Windows, &rows, Some(&restored))), saved);
+        let moved = build(Env::Windows, &[row("b", Some(status(url)))], Some(&restored));
+        assert_eq!(moved.visibility[url], stamp);
+        let changed = build(Env::Windows, &[row("a", Some(status("other")))], Some(&restored));
+        assert!(changed.visibility.is_empty());
     }
 
     #[test]

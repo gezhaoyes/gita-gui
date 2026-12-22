@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, h, nextTick, onMounted, onUnmounted, ref } from "vue";
+import { computed, h, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import {
   NButton,
   NDataTable,
@@ -21,7 +21,8 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { UnlistenFn } from "@tauri-apps/api/event";
-import { api, ENV_LABEL, errText, rowKey, type DiscoverResult, type Env, type RepoRow } from "../api";
+import { api, ENV_LABEL, errText, rowKey, type DiscoverResult, type Env, type RepoRow, type Site } from "../api";
+import { useVisibility } from "../visibility";
 import { allGroups, allRows, loadAll, loadConfig, loadEnv, store } from "../store";
 import AddDialog from "./AddDialog.vue";
 import PushDialog from "./PushDialog.vue";
@@ -38,6 +39,10 @@ const groupFilter = ref<string | null>(null);
 const onlyUnsafe = ref(false);
 const keyword = ref("");
 const NO_GROUP = "\u0000none";
+watch(allGroups, groups => {
+  const current = groupFilter.value;
+  if (!groups.length || (current && current !== NO_GROUP && !groups.includes(current))) groupFilter.value = null;
+});
 
 const envOptions = [
   { label: "全部环境", value: "all" },
@@ -79,6 +84,42 @@ function needsPush(r: RepoRow): boolean {
   return s.ahead > 0 || !s.upstream || s.upstream_gone || !!r.push_failed;
 }
 
+const visibility = useVisibility();
+const visibilityLabels = { private: "私有", public: "公开", internal: "内部" };
+const visibilityTypes = { private: "success", public: "error", internal: "info" } as const;
+
+function visibilityColumn(site: Site, title: string): DataTableColumns<RepoRow>[number] {
+  return {
+    title, key: site, width: 82,
+    render: row => {
+      const entries = visibility.forRow(row, site);
+      if (!entries.length) {
+        return h("span", {
+          class: "muted", title: row.status ? "未识别到该平台的远程地址" : "无法读取本地仓库",
+        }, row.status ? "—" : "未知");
+      }
+      return h("div", { style: { display: "grid", justifyItems: "start", gap: "3px" } },
+        entries.map(({ full, result, loading }) => {
+          const value = result?.value;
+          const label = value ? visibilityLabels[value] : loading ? "查询中" : "未知";
+          const time = result ? new Date(result.time).toLocaleString() : "";
+          return h(NTooltip, { key: full }, {
+            trigger: () => h(NTag, {
+              size: "small", bordered: false, type: value ? visibilityTypes[value] : "default",
+            }, () => label + (value && loading ? "…" : "")),
+            default: () => [
+              h("div", title + " · " + full),
+              result && h("div", (result.error ? "查询失败 " : "上次查询 ") + time),
+              result?.error && h("div", result.error),
+              !loading && h("div", "右键仓库可刷新可见性"),
+              loading && h("div", value ? "正在更新缓存" : "正在查询可见性"),
+            ],
+          });
+        }));
+    },
+  };
+}
+
 const columns = computed<DataTableColumns<RepoRow>>(() => [
   { type: "selection" },
   {
@@ -115,13 +156,8 @@ const columns = computed<DataTableColumns<RepoRow>>(() => [
         default: () => r.path,
       }),
   },
-  {
-    title: "分组",
-    key: "groups",
-    width: 140,
-    render: (r) =>
-      h(NSpace, { size: 4 }, () => r.groups.map((g) => h(NTag, { size: "small", round: true }, () => g))),
-  },
+  visibilityColumn("github", "GitHub"),
+  visibilityColumn("gitea", "Gitea"),
   {
     title: "分支",
     key: "branch",
@@ -210,6 +246,7 @@ const menuOptions = computed<DropdownOption[]>(() => {
     { label: "在 VS Code 中打开", key: "editor", disabled: !r?.exists },
     { type: "divider", key: "d1" },
     { label: "推送", key: "push", disabled: !r || !needsPush(r) },
+    { label: "刷新可见性", key: "visibility", disabled: !r || !visibility.hasTargets(r) },
     { label: "重新定位…", key: "relocate" },
     { label: "移除登记", key: "remove" },
   ];
@@ -235,6 +272,7 @@ async function onMenuSelect(key: string) {
     if (key === "explorer") await api.openInExplorer(r.env, r.path);
     else if (key === "editor") await api.openInEditor(r.env, r.path);
     else if (key === "push") startPush([r]);
+    else if (key === "visibility") visibility.refresh(r);
     else if (key === "relocate") await relocate(r);
     else if (key === "remove") confirmRemove(r);
   } catch (e) {
@@ -443,6 +481,8 @@ function envSummary(env: Env) {
     <header class="toolbar">
       <NSpace align="center" :size="8">
         <NButton @click="loadAll" :loading="store.envs.windows.loading || store.envs.wsl.loading">刷新</NButton>
+        <NButton @click="visibility.refresh()" :loading="visibility.updating.value"
+          :disabled="!allRows.some(visibility.hasTargets)" title="联网查询所有仓库，包括筛选隐藏的仓库">刷新全部可见性</NButton>
         <NButton @click="pickFolder">添加</NButton>
         <NButton type="primary" :disabled="!checkedRows.length" @click="startPush(checkedRows)">
           推送选中{{ checkedRows.length ? ` (${checkedRows.length})` : "" }}
@@ -458,6 +498,7 @@ function envSummary(env: Env) {
         <NInput v-model:value="keyword" placeholder="搜索名字或路径" clearable size="small" style="width: 180px" />
         <NSelect v-model:value="envFilter" :options="envOptions" size="small" style="width: 110px" />
         <NSelect
+          v-if="allGroups.length"
           v-model:value="groupFilter"
           :options="groupOptions"
           placeholder="全部分组"
@@ -481,6 +522,7 @@ function envSummary(env: Env) {
         v-model:checked-row-keys="checked"
         size="small"
         flex-height
+        :scroll-x="1140"
         style="height: 100%"
         :bordered="false"
       >
@@ -495,6 +537,7 @@ function envSummary(env: Env) {
     </main>
 
     <footer class="statusbar">
+      <span v-if="visibility.updating.value" class="muted">正在查询可见性…</span>
       <div v-for="env in (['windows', 'wsl'] as Env[])" :key="env" class="env-status">
         <b>{{ ENV_LABEL[env] }}</b>
         <NSpin v-if="store.envs[env].loading" :size="12" />

@@ -10,6 +10,8 @@ Repository registration uses the data of [gita](https://github.com/nosarthur/git
 
 ## Features
 
+- **Repository visibility** shows GitHub and Gitea separately. Hover for the repository name, last lookup time or error. A dash means no matching remote was recognized. Failed lookups show as unknown. Only uncached targets trigger automatic lookups. Results persist locally and successful results are included in manifests. After changing visibility on the server, use the row menu to refresh one repository or the toolbar to refresh all. Regular refreshes reuse cached results. The group filter appears when groups exist.
+
 - **Status table**: Windows and WSL repositories in one table, color-coded
   - 🟢 Backed up: no unpushed commits and no uncommitted changes
   - 🟡 Changed: there are uncommitted changes (commit them in your editor — this tool does not commit)

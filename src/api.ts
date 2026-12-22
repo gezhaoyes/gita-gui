@@ -47,9 +47,12 @@ export type SyncState =
 export interface LoadResult {
   rows: RepoRow[];
   manifest: SyncState;
+  visibility: VisibilityMap;
 }
 
 export type Site = "github" | "gitea";
+export type Visibility = "private" | "public" | "internal";
+export type VisibilityMap = Record<string, { value: Visibility; time: number; server_hash?: string }>;
 export interface Platforms {
   github: string;
   gitea: string;
@@ -87,6 +90,7 @@ export interface AppConfig {
 }
 
 export interface ConfigView extends AppConfig {
+  gitea_site_hash: string;
   default_manifest_dir: string | null;
 }
 
@@ -134,6 +138,9 @@ export interface CloneResult {
 export const ENV_LABEL: Record<Env, string> = { windows: "Windows", wsl: "WSL" };
 
 export const api = {
+  saveVisibility: (env: Env, updates: VisibilityMap) => invoke<SyncState>("save_visibility", { env, updates }),
+  visibility: (site: Site, owner: string, name: string) =>
+    invoke<Visibility>("repo_visibility", { site, owner, name }),
   getConfig: () => invoke<ConfigView>("get_config"),
   saveConfig: (config: AppConfig, token = "") => invoke<void>("save_config", { config, token }),
   testPlatform: (platforms: Platforms, site: Site, token: string) =>

@@ -37,6 +37,7 @@ pub type History = HashMap<(Env, String, String), (Snapshot, Snapshot)>;
 struct Repo<'a> {
     env: Env,
     distro: &'a str,
+    ssh: &'a str,
     path: &'a str,
 }
 
@@ -52,7 +53,10 @@ impl Repo<'_> {
                     .join(" ");
                 exec::run_wsl(
                     self.distro,
-                    &format!("cd {} && git {quoted} </dev/null", sh_quote(self.path)),
+                    &format!("cd {} || exit 1\n{}git {quoted} </dev/null", sh_quote(self.path),
+                        if matches!(args.first(), Some(&"ls-remote" | &"push" | &"fetch")) {
+                            exec::wsl_ssh_setup(self.ssh)
+                        } else { String::new() }),
                 )
             }
         }
@@ -185,6 +189,7 @@ pub fn undo(cfg: &AppConfig, env: Env, path: String, history: &mut History) -> R
     Repo {
         env,
         distro: &key.1,
+        ssh: &cfg.platforms.ssh,
         path: &key.2,
     }
     .change(after, before)?;
@@ -197,6 +202,7 @@ impl Plan {
         let repo = Repo {
             env: self.env,
             distro: &cfg.wsl_distro,
+            ssh: &cfg.platforms.ssh,
             path: &self.path,
         };
         if repo.snapshot()? != self.before {
@@ -316,6 +322,7 @@ mod tests {
         let repo = Repo {
             env: Env::Wsl,
             distro: "Ubuntu",
+            ssh: "",
             path,
         };
         let git = |a: &[&str]| repo.git(a).unwrap();
@@ -352,6 +359,7 @@ mod tests {
         let repo = Repo {
             env: Env::Windows,
             distro: "",
+            ssh: "",
             path,
         };
         let git = |a: &[&str]| repo.git(a).unwrap();

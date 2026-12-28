@@ -328,7 +328,8 @@ pub fn push_key(env: Env, path: &str) -> String {
 
 /// 推送并记下结果：失败记入 push_failures，成功则清除
 fn push_and_record(st: &AppState, env: Env, path: &str, set_upstream: bool) -> Result<PushResult, String> {
-    let result = push::push(env, &st.cfg().wsl_distro, path, set_upstream);
+    let cfg = st.cfg();
+    let result = push::push(env, &cfg.wsl_distro, path, set_upstream, &cfg.platforms.ssh);
     let key = push_key(env, path);
     st.update_cfg(|c| {
         if result.ok {
@@ -403,7 +404,7 @@ pub async fn read_manifest(app: AppHandle, env: Env) -> Result<Option<Manifest>,
 pub async fn clone_entry(app: AppHandle, env: Env, entry: Entry, target: String) -> Result<CloneResult, String> {
     blocking(app, move |st| {
         let cfg = st.cfg();
-        Ok(manifest::clone_one(env, &cfg.wsl_distro, &cfg.gita_windows, &entry, &target))
+        Ok(manifest::clone_one(env, &cfg.wsl_distro, &cfg.gita_windows, &entry, &target, &cfg.platforms.ssh))
     })
     .await
 }

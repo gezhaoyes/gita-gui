@@ -149,7 +149,7 @@ async function save() {
             Token 将以明文传输。请仅在可信网络中开启。
           </NAlert>
         </NFormItem>
-        <NFormItem label="Gitea 账号" feedback="右侧填写 SSH 主机或别名，须指向同一站点，WSL 需单独配置 SSH">
+        <NFormItem label="Gitea 账号" feedback="右侧填写 SSH 主机或别名，须指向同一站点，WSL 访问此主机时默认复用 Windows SSH，已有自定义 SSH 命令优先">
           <NInputGroup>
             <NInput v-model:value="form.platforms.gitea" placeholder="Gitea 用户名" />
             <NInput v-model:value="form.platforms.ssh" placeholder="SSH 别名，例如 gitea" />

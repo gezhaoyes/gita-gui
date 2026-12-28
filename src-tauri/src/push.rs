@@ -75,7 +75,7 @@ fn to_result(out: Result<Out, String>) -> PushResult {
 }
 
 /// set_upstream 为 true 时执行 `git push -u <远程> HEAD`：只有一个远程就用它，否则用 origin
-pub fn push(env: Env, distro: &str, path: &str, set_upstream: bool) -> PushResult {
+pub fn push(env: Env, distro: &str, path: &str, set_upstream: bool, ssh: &str) -> PushResult {
     match env {
         Env::Windows => {
             let dir = Path::new(path);
@@ -98,7 +98,7 @@ pub fn push(env: Env, distro: &str, path: &str, set_upstream: bool) -> PushResul
             } else {
                 "git push"
             };
-            to_result(exec::run_wsl(distro, &format!("cd {q} && {{ {cmd}; }} 2>&1")))
+            to_result(exec::run_wsl(distro, &format!("cd {q} || exit 1\n{}{{ {cmd}; }} 2>&1", exec::wsl_ssh_setup(ssh))))
         }
     }
 }

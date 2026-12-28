@@ -215,9 +215,9 @@ pub struct CloneResult {
 }
 
 /// 按清单的一条恢复一个仓库：目标已存在就跳过 clone；然后登记到 gita 并恢复分组
-pub fn clone_one(env: Env, distro: &str, gita_windows: &str, entry: &Entry, target: &str) -> CloneResult {
+pub fn clone_one(env: Env, distro: &str, gita_windows: &str, entry: &Entry, target: &str, ssh: &str) -> CloneResult {
     let fail = |message: String| CloneResult { state: "failed", message };
-    let (state, mut message) = match clone_repo(env, distro, entry, target) {
+    let (state, mut message) = match clone_repo(env, distro, entry, target, ssh) {
         Ok(v) => v,
         Err(e) => return fail(e),
     };
@@ -236,7 +236,7 @@ pub fn clone_one(env: Env, distro: &str, gita_windows: &str, entry: &Entry, targ
     CloneResult { state, message }
 }
 
-fn clone_repo(env: Env, distro: &str, entry: &Entry, target: &str) -> Result<(&'static str, String), String> {
+fn clone_repo(env: Env, distro: &str, entry: &Entry, target: &str, ssh: &str) -> Result<(&'static str, String), String> {
     let remote = entry.remote.as_deref().ok_or("清单里没有远程地址，无法恢复")?;
     match env {
         Env::Windows => {
@@ -268,7 +268,7 @@ fn clone_repo(env: Env, distro: &str, entry: &Entry, target: &str) -> Result<(&'
                 "if [ -e {t} ]; then echo '@@GG-EXISTS@@'; exit 0; fi\n\
                  mkdir -p \"$(dirname {t})\" && {{ {with_branch}git clone {r} {t}; }} 2>&1"
             );
-            let out = exec::run_wsl(distro, &script)?;
+            let out = exec::run_wsl(distro, &(exec::wsl_ssh_setup(ssh) + &script))?;
             if out.stdout.contains("@@GG-EXISTS@@") {
                 Ok(("skipped", "本地已存在，跳过 clone".into()))
             } else if out.ok() {
@@ -521,7 +521,7 @@ mod tests {
         let entry = &m.repos[0];
         assert_eq!(entry.groups, vec!["grp-a", "grp-b"]);
         assert_eq!(entry.push_urls, push_urls);
-        let r = clone_one(env, "Ubuntu", "gita", entry, &entry.path);
+        let r = clone_one(env, "Ubuntu", "gita", entry, &entry.path, "");
         assert_eq!(r.state, "cloned", "{}", r.message);
         let rows = load_rows(env);
         assert_eq!(rows.len(), 1);
@@ -533,7 +533,7 @@ mod tests {
         }
         assert_eq!(rows[0].color, crate::status::Color::Green, "{:?}", rows[0].reasons);
         // 再恢复一次：已存在，跳过
-        assert_eq!(clone_one(env, "Ubuntu", "gita", entry, &entry.path).state, "skipped");
+        assert_eq!(clone_one(env, "Ubuntu", "gita", entry, &entry.path, "").state, "skipped");
     }
 
     /// 用真实的 gita（Windows 和 WSL）跑一遍，登记放在临时目录里：cargo test -- --ignored

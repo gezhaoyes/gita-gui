@@ -512,7 +512,7 @@ mod tests {
         git(&work, &["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "c2"]);
 
         let p = work.to_str().unwrap().to_string();
-        let result = crate::push::push(Env::Windows, "", &p, false);
+        let result = crate::push::push(Env::Windows, "", &p, false, "");
         assert!(!result.ok, "第二个地址不存在，推送应当报失败");
 
         let raw = collect_windows(std::slice::from_ref(&p)).remove(0);

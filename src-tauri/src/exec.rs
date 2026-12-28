@@ -95,6 +95,41 @@ pub fn git_local(repo: &Path, args: &[&str]) -> Result<Out, String> {
 }
 
 /// 在 WSL 里执行一段 sh 脚本。脚本通过 stdin 传入，避开 wsl.exe 的参数转义问题
+
+/// Git may contact several push URLs in one process. Select SSH per connection.
+/// Git appends its SSH arguments to the final function invocation.
+pub fn wsl_ssh_setup(host: &str) -> String {
+    if !crate::platform::valid(host) {
+        return String::new();
+    }
+    let command = r#"route_ssh() {
+    for arg do
+        case "$arg" in
+            git@__HOST__|__HOST__) exec /mnt/c/Windows/System32/OpenSSH/ssh.exe -o BatchMode=yes "$@" ;;
+        esac
+    done
+    exec ssh "$@"
+}
+route_ssh"#.replace("__HOST__", host);
+    format!(
+        r#"if [ -z "$GIT_SSH_COMMAND$GIT_SSH$GIT_SSH_VARIANT" ] &&
+   ! git config --get core.sshCommand >/dev/null &&
+   [ -x /mnt/c/Windows/System32/OpenSSH/ssh.exe ] &&
+   /mnt/c/Windows/System32/OpenSSH/ssh.exe -V >/dev/null 2>&1; then
+    export GIT_SSH_COMMAND={} GIT_SSH_VARIANT=ssh
+fi
+"#,
+        sh_quote(&command)
+    )
+}
+
+#[test]
+fn gitea_ssh_only_accepts_safe_hosts() {
+    assert!(wsl_ssh_setup("").is_empty());
+    assert!(wsl_ssh_setup("host; echo bad").is_empty());
+    assert!(wsl_ssh_setup("git.example").contains("git@git.example|git.example)"));
+}
+
 pub fn run_wsl(distro: &str, script: &str) -> Result<Out, String> {
     let mut cmd = Command::new("wsl.exe");
     cmd.args(["-d", distro, "--cd", "~", "--", "sh", "-s"])

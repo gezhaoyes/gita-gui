@@ -4,7 +4,7 @@ import { NButton, NEllipsis, NModal, NSpace, NSpin, NTag, useDialog, useMessage 
 import { api, ENV_LABEL, errText, rowKey, type Env, type PushResult, type RepoRow } from "../api";
 
 const props = defineProps<{ show: boolean; rows: RepoRow[] }>();
-const emit = defineEmits<{ "update:show": [boolean]; done: [Env[]] }>();
+const emit = defineEmits<{ "update:show": [boolean]; done: [Env[]]; pushed: [RepoRow, boolean] }>();
 const message = useMessage();
 const dialog = useDialog();
 
@@ -60,7 +60,9 @@ async function pushOne(item: Item, setUpstream: boolean) {
       : await api.push(item.row.env, item.row.path);
     item.result = r;
     item.state = r.ok ? "ok" : "fail";
+    emit("pushed", item.row, r.ok);
   } catch (e) {
+    emit("pushed", item.row, false);
     item.result = { ok: false, kind: "other", message: errText(e) };
     item.state = "fail";
   }

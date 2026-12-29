@@ -7,6 +7,7 @@ mod exec;
 mod gita;
 mod manifest;
 mod push;
+mod remote_check;
 mod status;
 
 use std::sync::Mutex;
@@ -40,6 +41,7 @@ pub fn run() {
             commands::get_autostart,
             commands::set_autostart,
             commands::load_repos,
+            commands::check_remote,
             commands::overwrite_manifest,
             commands::discover,
             commands::add_repos,

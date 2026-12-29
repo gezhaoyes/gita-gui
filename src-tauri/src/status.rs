@@ -28,6 +28,7 @@ impl Remote {
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 pub struct Status {
+    pub oid: Option<String>,
     /// None 表示分离 HEAD
     pub branch: Option<String>,
     pub upstream: Option<String>,
@@ -73,7 +74,9 @@ pub fn parse_porcelain(text: &str) -> Status {
     let mut s = Status::default();
     let mut has_ab = false;
     for line in text.lines() {
-        if let Some(head) = line.strip_prefix("# branch.head ") {
+        if let Some(oid) = line.strip_prefix("# branch.oid ") {
+            s.oid = (oid != "(initial)").then(|| oid.to_string());
+        } else if let Some(head) = line.strip_prefix("# branch.head ") {
             s.branch = (head != "(detached)").then(|| head.to_string());
         } else if let Some(up) = line.strip_prefix("# branch.upstream ") {
             s.upstream = Some(up.to_string());
@@ -174,6 +177,7 @@ pub fn evaluate(exists: bool, status: &Result<Status, String>) -> (Color, Vec<St
 /// 总表里的一行：登记信息 + 状态
 #[derive(Debug, Clone, Serialize)]
 pub struct RepoRow {
+    pub target_hash: String,
     pub env: Env,
     pub name: String,
     pub path: String,
@@ -200,7 +204,9 @@ impl RepoRow {
         let remote = status.as_ref().and_then(|s| s.remote());
         let remote_url = remote.map(|r| r.url.clone());
         let push_urls = remote.map(|r| r.effective_push_urls()).unwrap_or_default();
+        let target_hash = crate::manifest::hash(&push_urls.join("\0"));
         Self {
+            target_hash,
             env,
             name: repo.name,
             path: repo.path,
@@ -492,6 +498,36 @@ mod tests {
         assert!(raw.status.as_ref().unwrap().upstream_gone);
         let missing = tmp.path().join("nope").to_str().unwrap().to_string();
         assert!(!collect_windows(&[missing])[0].exists);
+    }
+
+    /// 通过查询实际分支区分漏推、领先、分叉和无法连接。
+    #[test]
+    fn detect_partial_backup_without_fetch() {
+        use crate::remote_check::{check, Check};
+        let tmp = tempfile::tempdir().unwrap();
+        let work = tmp.path();
+        let p = work.to_str().unwrap();
+        git(work, &["init", "-q", "-b", "main"]);
+        let commit = || git(work, &["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "test"]);
+        let head = || parse_porcelain(&exec::git_local(work, STATUS_ARGS).unwrap().stdout).oid.unwrap();
+        commit();
+        let first = head();
+        let probe = |url: &str, id: &str| check(Env::Windows, "", "", p, url, "main", id);
+        git(work, &["init", "--bare", "-q", "backup.git"]);
+        assert_eq!(probe("./backup.git", &first), Ok(Check::Missing));
+        git(work, &["push", "-q", "./backup.git", "main"]);
+        commit();
+        commit();
+        let latest = head();
+        assert_eq!(probe(".", &latest), Ok(Check::Synced));
+        assert_eq!(probe("./backup.git", &latest), Ok(Check::Behind { count: 2 }));
+        assert_eq!(probe(".", &first), Ok(Check::Ahead));
+        assert!(probe("./absent.git", &latest).is_err());
+        git(work, &["push", "-q", "./backup.git", "main"]);
+        assert_eq!(probe("./backup.git", &latest), Ok(Check::Synced));
+        git(work, &["checkout", "-q", "-b", "other", &first]);
+        git(work, &["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "other"]);
+        assert_eq!(probe("./backup.git", &head()), Ok(Check::Diverged));
     }
 
     /// 一个远程两个推送地址，一处成功一处失败：git 认为已推送，靠推送失败记录继续标红

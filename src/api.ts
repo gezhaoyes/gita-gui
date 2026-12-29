@@ -12,6 +12,7 @@ export interface Remote {
 }
 
 export interface Status {
+  oid: string | null;
   branch: string | null;
   upstream: string | null;
   ahead: number;
@@ -23,6 +24,8 @@ export interface Status {
 }
 
 export interface RepoRow {
+  target_hash: string;
+  remoteState?: "missing" | "warning" | "synced";
   env: Env;
   name: string;
   path: string;
@@ -36,6 +39,9 @@ export interface RepoRow {
   reasons: string[];
   push_failed: string | null;
 }
+
+export type RemoteCheck = { kind: "behind"; count: number } |
+  { kind: "synced" | "ahead" | "missing" | "different" | "diverged" };
 
 export type SyncState =
   | { state: "not_configured" }
@@ -138,6 +144,9 @@ export interface CloneResult {
 export const ENV_LABEL: Record<Env, string> = { windows: "Windows", wsl: "WSL" };
 
 export const api = {
+  checkRemote: (row: RepoRow, url: string) => invoke<RemoteCheck>("check_remote", {
+    env: row.env, path: row.path, url, branch: row.status?.branch, oid: row.status?.oid,
+  }),
   saveVisibility: (env: Env, updates: VisibilityMap) => invoke<SyncState>("save_visibility", { env, updates }),
   visibility: (site: Site, owner: string, name: string) =>
     invoke<Visibility>("repo_visibility", { site, owner, name }),

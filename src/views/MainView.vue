@@ -22,8 +22,9 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { api, ENV_LABEL, errText, rowKey, type DiscoverResult, type Env, type RepoRow, type Site } from "../api";
-import { useVisibility } from "../visibility";
-import { allGroups, allRows, loadAll, loadConfig, loadEnv, store } from "../store";
+import { remoteTarget, useVisibility } from "../visibility";
+import { label, needsPush, useRemoteSync } from "../remoteSync";
+import { allGroups, loadAll, loadConfig, loadEnv, store } from "../store";
 import AddDialog from "./AddDialog.vue";
 import PushDialog from "./PushDialog.vue";
 import DualDialog from "./DualDialog.vue";
@@ -32,6 +33,7 @@ import SettingsDialog from "./SettingsDialog.vue";
 
 const message = useMessage();
 const dialog = useDialog();
+const { rows: allRows, checking, refresh, entries, pushed } = useRemoteSync();
 
 // ---------- 筛选 ----------
 const envFilter = ref<Env | "all">("all");
@@ -78,10 +80,30 @@ const COLOR_RANK = { gray: 3, red: 2, yellow: 1, green: 0 } as const;
 const COLOR_CSS = { green: "#18a058", yellow: "#f0a020", red: "#d03050", gray: "#9a9a9a" } as const;
 const COLOR_TEXT = { green: "已备份", yellow: "有改动", red: "未备份", gray: "路径不存在" } as const;
 
-function needsPush(r: RepoRow): boolean {
-  const s = r.status;
-  if (!s || !s.remotes.length || !s.branch) return false;
-  return s.ahead > 0 || !s.upstream || s.upstream_gone || !!r.push_failed;
+function statusText(r: RepoRow) {
+  return r.remoteState === "warning" && r.color === "yellow" ? "需检查" : COLOR_TEXT[r.color];
+}
+
+function syncCell(r: RepoRow) {
+  if (!r.status?.branch || !r.status.oid || !r.push_urls.length) return "—";
+  const data = entries(r);
+  if (!data.length) return h("span", { class: "muted", title: "手动刷新以检查远程分支" }, "待检测");
+  return h("div", data.map((entry, i) => {
+    const target = store.config && remoteTarget(r.push_urls[i], store.config.platforms);
+    const name = target ? (target.site === "github" ? "GitHub" : "Gitea") : "地址 " + (i + 1);
+    const kind = entry.result?.kind;
+    const color = entry.failed ? COLOR_CSS.yellow : kind === "synced" ? COLOR_CSS.green :
+      kind === "missing" || kind === "behind" ? COLOR_CSS.red : COLOR_CSS.yellow;
+    return h(NTooltip, { key: i }, {
+      trigger: () => h("div", { style: { color } }, name + " · " + (entry.failed ? "检测失败" : label(entry.result))),
+      default: () => h("div", [
+        h("div", (target ? target.owner + "/" + target.name : name) + " · " + r.status?.branch),
+        entry.failed && h("div", "检测失败 " + new Date(entry.failed).toLocaleString() + "，请检查网络和权限"),
+        entry.time && h("div", (entry.pushed ? "推送成功 " : "上次检测 ") +
+          new Date(entry.time).toLocaleString() + " · " + label(entry.result)),
+      ]),
+    });
+  }));
 }
 
 const visibility = useVisibility();
@@ -132,10 +154,10 @@ const columns = computed<DataTableColumns<RepoRow>>(() => [
         trigger: () =>
           h("span", { class: "state" }, [
             h("span", { class: "dot", style: { background: COLOR_CSS[r.color] } }),
-            h("span", { style: { color: r.color === "green" ? undefined : COLOR_CSS[r.color] } }, COLOR_TEXT[r.color]),
+            h("span", { style: { color: r.color === "green" ? undefined : COLOR_CSS[r.color] } }, statusText(r)),
           ]),
         default: () =>
-          h("div", [h("b", COLOR_TEXT[r.color]), ...r.reasons.map((x) => h("div", x))]),
+          h("div", [h("b", statusText(r)), ...r.reasons.map((x) => h("div", x))]),
       }),
   },
   {
@@ -158,6 +180,7 @@ const columns = computed<DataTableColumns<RepoRow>>(() => [
   },
   visibilityColumn("github", "GitHub"),
   visibilityColumn("gitea", "Gitea"),
+  { title: "远程同步", key: "sync", width: 168, render: syncCell },
   {
     title: "分支",
     key: "branch",
@@ -170,7 +193,7 @@ const columns = computed<DataTableColumns<RepoRow>>(() => [
     },
   },
   {
-    title: "未推送",
+    title: "领先上游",
     key: "ahead",
     width: 90,
     sorter: (a, b) => (a.status?.ahead ?? 0) - (b.status?.ahead ?? 0),
@@ -246,6 +269,7 @@ const menuOptions = computed<DropdownOption[]>(() => {
     { label: "在 VS Code 中打开", key: "editor", disabled: !r?.exists },
     { type: "divider", key: "d1" },
     { label: "推送", key: "push", disabled: !r || !needsPush(r) },
+    { label: "刷新远程同步", key: "sync", disabled: checking.value || !r?.exists },
     { label: "刷新可见性", key: "visibility", disabled: !r || !visibility.hasTargets(r) },
     { label: "重新定位…", key: "relocate" },
     { label: "移除登记", key: "remove" },
@@ -254,6 +278,7 @@ const menuOptions = computed<DropdownOption[]>(() => {
 
 function rowProps(row: RepoRow) {
   return {
+    style: row.remoteState === "missing" ? { "--n-td-color": "rgba(208, 48, 80, 0.07)" } : undefined,
     onContextmenu: (e: MouseEvent) => {
       e.preventDefault();
       menu.value.show = false;
@@ -272,6 +297,7 @@ async function onMenuSelect(key: string) {
     if (key === "explorer") await api.openInExplorer(r.env, r.path);
     else if (key === "editor") await api.openInEditor(r.env, r.path);
     else if (key === "push") startPush([r]);
+    else if (key === "sync") await refresh(r);
     else if (key === "visibility") visibility.refresh(r);
     else if (key === "relocate") await relocate(r);
     else if (key === "remove") confirmRemove(r);
@@ -471,7 +497,7 @@ onUnmounted(() => {
 function envSummary(env: Env) {
   const s = store.envs[env];
   if (s.loading && !s.loaded) return "加载中…";
-  const red = s.rows.filter((r) => r.color === "red").length;
+  const red = allRows.value.filter((r) => r.env === env && r.color === "red").length;
   return `${s.rows.length} 个仓库${red ? `，${red} 个未备份` : ""}`;
 }
 </script>
@@ -480,7 +506,8 @@ function envSummary(env: Env) {
   <div class="layout">
     <header class="toolbar">
       <NSpace align="center" :size="8">
-        <NButton @click="loadAll" :loading="store.envs.windows.loading || store.envs.wsl.loading">刷新</NButton>
+        <NButton @click="refresh()" :loading="checking || store.envs.windows.loading || store.envs.wsl.loading"
+          title="刷新本地状态并联网检测全部仓库的推送地址，包括筛选隐藏的仓库">{{ checking ? "检测中" : "刷新" }}</NButton>
         <NButton @click="visibility.refresh()" :loading="visibility.updating.value"
           :disabled="!allRows.some(visibility.hasTargets)" title="联网查询所有仓库，包括筛选隐藏的仓库">刷新全部可见性</NButton>
         <NButton @click="pickFolder">添加</NButton>
@@ -522,7 +549,7 @@ function envSummary(env: Env) {
         v-model:checked-row-keys="checked"
         size="small"
         flex-height
-        :scroll-x="1140"
+        :scroll-x="1308"
         style="height: 100%"
         :bordered="false"
       >
@@ -576,7 +603,7 @@ function envSummary(env: Env) {
     />
 
     <AddDialog v-model:show="addShow" :result="addResult" @added="(env: Env) => loadEnv(env)" />
-    <PushDialog v-model:show="pushShow" :rows="pushRows" @done="(envs: Env[]) => envs.forEach(loadEnv)" />
+    <PushDialog v-model:show="pushShow" :rows="pushRows" @pushed="pushed" @done="(envs: Env[]) => envs.forEach(loadEnv)" />
     <DualDialog v-model:show="dualShow" :rows="checkedRows.length ? checkedRows : rows" @settings="settingsShow = true" />
     <ManifestDialog v-model:show="manifestShow" v-model:env="manifestEnv" @restored="(env: Env) => loadEnv(env)" />
     <SettingsDialog v-model:show="settingsShow" :first-run="firstRun" @saved="onSettingsSaved" />

@@ -144,6 +144,16 @@ pub struct LoadResult {
 
 /// 读取一边的登记和状态；读取成功后顺带同步这一边的清单
 #[tauri::command]
+pub async fn check_remote(
+    app: AppHandle, env: Env, path: String, url: String, branch: String, oid: String,
+) -> Result<crate::remote_check::Check, String> {
+    blocking(app, move |st| {
+        let cfg = st.cfg();
+        crate::remote_check::check(env, &cfg.wsl_distro, &cfg.platforms.ssh, &path, &url, &branch, &oid)
+    }).await
+}
+
+#[tauri::command]
 pub async fn load_repos(app: AppHandle, env: Env) -> Result<LoadResult, String> {
     blocking(app, move |st| {
         let cfg = st.cfg();
